@@ -532,3 +532,145 @@ test('new tasks do not issue fingerprint prompts at the tool threshold by defaul
   assert.equal(state.pending, null);
   assert.equal(state.issued, 0);
 });
+
+test('automatic scheduling honors injected defaults on the first and subsequent intervals', async (t) => {
+  const dir = await fixture(t);
+  const env = { MODELTRACE_AUTO_ACTIVATE: '1', MODELTRACE_TOOL_MIN: '100', MODELTRACE_TOOL_MAX: '300', MODELTRACE_RETRY_COUNT: '4' };
+  const post = () => handleHook(event('PostToolUse'), dir, Date.now(), minimum, { env });
+  await post();
+  const first = await readState(dir, session);
+  assert.equal(first.nextTools, 100);
+  assert.equal(first.config.toolMax, 300);
+  assert.equal(first.config.retryCount, 4);
+  assert.equal(first.enabled, false);
+  await withState(dir, session, s => { s.workTools = 98; });
+  await post();
+  assert.equal((await readState(dir, session)).issued, 0);
+  await post();
+  const active = await readState(dir, session);
+  assert.equal(active.enabled, true);
+  assert.equal(active.pending.workTools, 100);
+  assert.equal(active.nextTools, 200);
+  await run(['stop', ...flags(dir)], {});
+  await post();
+  assert.equal((await readState(dir, session)).enabled, false);
+});
+
+test('machine defaults, env and per-task overrides stay isolated across starts and stops', async (t) => {
+  const dir = await fixture(t), file = path.join(dir, 'defaults.json');
+  const saved = JSON.stringify({ autoActivate: true, toolMin: 2, toolMax: 2, retryCount: 5 });
+  await writeFile(file, saved);
+  const post = (id, env = {}) => handleHook(event('PostToolUse', { session_id: id }), dir, Date.now(), minimum, { env });
+  await post(session, { MODELTRACE_SQLITE_ONLY: 'true' });
+  await post(session, { MODELTRACE_AUTO_ACTIVATE: 'false' });
+  assert.equal((await readState(dir, session)).enabled, false);
+  const started = await run(['start', ...flags(dir), '--tool-min', '1'], { MODELTRACE_RETRY_COUNT: '3' });
+  assert.deepEqual([started.frequency.toolMin, started.frequency.toolMax, started.frequency.retryCount], [1, 2, 3]);
+  await run(['configure', ...flags(dir), '--tool-min', '8', '--tool-max', '16'], {});
+  await run(['stop', ...flags(dir)], {});
+  await post(session);
+  assert.equal((await readState(dir, session)).disabledByUser, true);
+  const restarted = await run(['start', ...flags(dir)], { MODELTRACE_TOOL_MIN: '77' });
+  assert.deepEqual([restarted.frequency.toolMin, restarted.frequency.toolMax, restarted.frequency.retryCount], [8, 16, 3]);
+  await post('other'); await post('other');
+  const other = await readState(dir, 'other');
+  assert.equal(other.issued, 1);
+  assert.equal(other.nextTools, 4);
+  assert.equal(other.config.retryCount, 5);
+  assert.equal(await readFile(file, 'utf8'), saved);
+});
+
+test('changed defaults replace stale unstarted schedules but never revive legacy stopped tasks', async (t) => {
+  const dir = await fixture(t), file = path.join(dir, 'defaults.json');
+  const post = () => handleHook(event('PostToolUse'), dir, Date.now(), minimum, { env: {} });
+  await post();
+  await writeFile(file, JSON.stringify({ autoActivate: true, toolMin: 1, toolMax: 1 }));
+  await post();
+  assert.equal((await readState(dir, session)).issued, 1);
+  await withState(dir, session, s => { s.enabled = false; s.pending = null; delete s.disabledByUser; });
+  await post();
+  assert.equal((await readState(dir, session)).enabled, false);
+});
+
+test('invalid defaults cannot start probes or prevent work-tool accounting', async (t) => {
+  const dir = await fixture(t);
+  for (const raw of ['{', '{"autoActivate":"false"}', '{"autoActivate":true,"toolMin":8,"toolMax":2}']) {
+    await writeFile(path.join(dir, 'defaults.json'), raw);
+    const out = await handleHook(event('PostToolUse'), dir, Date.now(), minimum, { env: { MODELTRACE_AUTO_ACTIVATE: 'true' } });
+    assert.match(out.systemMessage, /Cannot verify probe defaults/);
+  }
+  const state = await readState(dir, session);
+  assert.equal(state.issued, 0); assert.equal(state.workTools, 3);
+});
+
+test('old dashboard stops before first activation survive migration, including archived events', async (t) => {
+  for (const archive of [false, true]) {
+    const dir = await fixture(t);
+    await withState(dir, session, s => {
+      s.events.push({ type: 'monitoring_stopped', source: 'dashboard', at: 1 });
+      if (archive) for (let i = 0; i < 520; i++) s.events.push({ type: 'label', at: i + 2 });
+    });
+    const env = { MODELTRACE_AUTO_ACTIVATE: '1', MODELTRACE_TOOL_MIN: '1', MODELTRACE_TOOL_MAX: '1' };
+    await handleHook(event('PostToolUse'), dir, Date.now(), minimum, { env });
+    const state = await readState(dir, session);
+    assert.equal(state.disabledByUser, true);
+    assert.equal(state.enabled, false); assert.equal(state.issued, 0);
+    assert.equal((await run(['start', ...flags(dir)], env)).enabled, true);
+  }
+});
+
+test('late work completions cannot activate paused, compacting, ended or halted tasks', async (t) => {
+  for (const patch of [{ runtimePaused: true }, { compacting: true }, { runtimeEndedAt: 1 },
+    { taskHalt: { id: 'halted', goalPaused: true, retryCount: 2 } }]) {
+    const dir = await fixture(t);
+    await withState(dir, session, s => Object.assign(s, patch));
+    const env = { MODELTRACE_AUTO_ACTIVATE: 'true', MODELTRACE_TOOL_MIN: '1', MODELTRACE_TOOL_MAX: '1' };
+    await handleHook(event('PostToolUse'), dir, Date.now(), minimum, { env });
+    const state = await readState(dir, session);
+    assert.equal(state.enabled, false); assert.equal(state.issued, 0);
+  }
+});
+
+test('background worker uses file defaults without shell exports and respects SQLite-only overrides', async (t) => {
+  const { handleBackgroundHook } = await import('../scripts/background.mjs');
+  const dir = await fixture(t);
+  await writeFile(path.join(dir, 'defaults.json'), '\uFEFF{"autoActivate":true,"toolMin":1,"toolMax":1,"retryCount":4}');
+  const runHook = (only) => handleBackgroundHook(event('PostToolUse'), dir,
+    { MODELTRACE_RETRY_COUNT: '0', MODELTRACE_AUTO_ACTIVATE: '', MODELTRACE_SQLITE_ONLY: only }, { budgetMs: 0 });
+  await runHook('TRUE');
+  assert.equal((await readState(dir, session)).enabled, false);
+  await runHook('0');
+  const state = await readState(dir, session);
+  assert.equal(state.issued, 1);
+  assert.equal(state.config.retryCount, 4);
+  assert.ok(state.events.some(e => e.type === 'monitoring_started' && e.source === 'auto'));
+});
+
+test('inactive tasks observe interrupt and compact lifecycle before automatic activation', async (t) => {
+  for (const pause of ['Interrupt', 'PreCompact']) {
+    const dir = await fixture(t);
+    const env = { MODELTRACE_AUTO_ACTIVATE: '1', MODELTRACE_TOOL_MIN: '1', MODELTRACE_TOOL_MAX: '1' };
+    const send = (hook, extra) => handleHook(event(hook, extra), dir, Date.now(), minimum, { env });
+    await send('SessionStart', { source: 'startup' });
+    await send(pause);
+    await send('PostToolUse', { tool_use_id: 'late' });
+    const paused = await readState(dir, session);
+    assert.equal(paused.enabled, false, pause);
+    assert.equal(paused.issued, 0);
+    if (pause === 'Interrupt') await send('UserPromptSubmit', { turn_id: 'turn-2' });
+    else await send('SessionStart', { source: 'compact' });
+    await send('PostToolUse', { turn_id: 'turn-2', tool_use_id: 'new' });
+    assert.equal((await readState(dir, session)).issued, 1);
+  }
+});
+
+test('invalid automatic flags suppress auto-start but never block an explicit start', async (t) => {
+  const dir = await fixture(t);
+  await writeFile(path.join(dir, 'defaults.json'), '{"autoActivate":true,"toolMin":1,"toolMax":1}');
+  const env = { MODELTRACE_AUTO_ACTIVATE: 'tru' };
+  await handleHook(event('PostToolUse'), dir, Date.now(), minimum, { env });
+  assert.equal((await readState(dir, session)).enabled, false);
+  const started = await run(['start', ...flags(dir)], env);
+  assert.equal(started.enabled, true);
+  assert.equal(started.frequency.toolMax, 1);
+});

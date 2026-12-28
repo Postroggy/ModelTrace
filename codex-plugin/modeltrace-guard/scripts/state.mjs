@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LANGUAGES } from './prompts.mjs';
-import { compactHistory } from './history.mjs';
+import { compactHistory, historyPage } from './history.mjs';
 import { removeSnapshot } from './fork-snapshot.mjs';
 export { validateNumbers } from './probe-output.mjs';
 
@@ -16,20 +16,37 @@ export const DEFAULTS = Object.freeze({
 
 export function getEnvConfig(env = process.env) {
   const config = {};
-  if (env?.MODELTRACE_TOOL_MIN !== undefined && env?.MODELTRACE_TOOL_MIN !== '') {
-    const val = Number(env.MODELTRACE_TOOL_MIN);
-    if (Number.isSafeInteger(val) && val >= 1) config.toolMin = val;
-  }
-  if (env?.MODELTRACE_TOOL_MAX !== undefined && env?.MODELTRACE_TOOL_MAX !== '') {
-    const val = Number(env.MODELTRACE_TOOL_MAX);
-    if (Number.isSafeInteger(val) && val >= 1) config.toolMax = val;
-  }
-  if (env?.MODELTRACE_RETRY_COUNT !== undefined && env?.MODELTRACE_RETRY_COUNT !== '') {
-    const val = Number(env.MODELTRACE_RETRY_COUNT);
-    if (Number.isSafeInteger(val) && val >= 1 && val <= 100) config.retryCount = val;
+  for (const [name, key] of [['MODELTRACE_TOOL_MIN', 'toolMin'], ['MODELTRACE_TOOL_MAX', 'toolMax'], ['MODELTRACE_RETRY_COUNT', 'retryCount']]) {
+    const value = Number(env?.[name]);
+    if (Number.isSafeInteger(value) && value >= 1 && value <= (key === 'retryCount' ? 100 : 1000000)) config[key] = value;
   }
   return config;
 }
+
+function envFlag(raw, fallback = false) {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (!value) return fallback;
+  if (value === 'true' || value === '1') return true;
+  if (value === 'false' || value === '0') return false;
+  throw new Error('Expected a boolean ModelTrace flag');
+}
+
+// Hook processes and interactive commands may inherit different environments.
+// The same read-only defaults file is available to both, outside the plugin cache.
+export async function probeDefaults(directory, env = process.env, { manual = false, overrides = {} } = {}) {
+  let raw;
+  try { raw = await readFile(path.join(directory, 'defaults.json'), 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const settings = raw === undefined ? {} : JSON.parse(raw.replace(/^\uFEFF/, ''));
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Expected an object in defaults.json');
+  const { autoActivate = false, ...frequency } = settings;
+  if (!manual && typeof autoActivate !== 'boolean') throw new Error('autoActivate must be a boolean');
+  return {
+    autoActivate: !manual && !envFlag(env.MODELTRACE_SQLITE_ONLY) && envFlag(env.MODELTRACE_AUTO_ACTIVATE, autoActivate),
+    config: validateConfig({ ...frequency, ...getEnvConfig(env), ...overrides }),
+  };
+}
+
 export const WARNING = 'Open-set v6 fingerprint evidence for a fork continuation (with selective abstention); not backend authentication. Frozen-rollout and multilingual error rates have not been independently measured.';
 export const digest = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -46,6 +63,23 @@ export function validateConfig(patch = {}, previous = DEFAULTS) {
   if (config.toolMin > config.toolMax) throw new Error('Minimum interval exceeds maximum');
   if (config.retryCount > 100) throw new Error('retryCount must be an integer in 1..100');
   return config;
+}
+
+export function neverStarted(state) {
+  return !state.enabled && !state.startedAt && !state.enabledAt && !state.issued && !state.samples.length;
+}
+
+// Older dashboards recorded a stop even for tasks that never started.
+// Recover this once before opting in, including events compacted to disk.
+export async function legacyStop(directory, state) {
+  if (state.events.some(event => event.type === 'monitoring_stopped')) return true;
+  let before = state.history?.events?.count;
+  while (before) {
+    const page = await historyPage(directory, state, 'events', { before, limit: 200 });
+    if (page.rows.some(event => event.type === 'monitoring_stopped')) return true;
+    before = page.nextBefore;
+  }
+  return false;
 }
 
 export function newState(session, now = Date.now()) {

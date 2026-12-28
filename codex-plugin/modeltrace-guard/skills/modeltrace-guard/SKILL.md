@@ -1,6 +1,6 @@
 ---
 name: modeltrace-guard
-description: Start, configure, inspect or stop background Codex model fingerprint monitoring using disposable forks of a frozen task snapshot. Configure tool intervals, retries and languages; open the dashboard, report mismatches and stop original work when every configured retry mismatches. Installation alone does not enable monitoring.
+description: Start, configure, inspect or stop background Codex model fingerprint monitoring using disposable forks of a frozen task snapshot. Configure tool intervals, retries and languages; open the dashboard, report mismatches and stop original work when every configured retry mismatches. Installation alone does not enable monitoring. Users can opt into automatic activation in their guard data directory via defaults.json. Respect saved task settings and stops.
 ---
 
 # ModelTrace Guard

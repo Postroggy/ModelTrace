@@ -11,7 +11,7 @@ import { dispatchQueuedCleanups, removeSnapshot, requestCleanupSweep } from './f
 export { summarize } from './status.mjs';
 import { pauseThreadGoal, resumeThreadGoal } from './app-server-client.mjs';
 import {
-  DEFAULTS, WARNING, abandon, classifySample, dataDirectory, digest, expirePending, getEnvConfig, issue,
+  DEFAULTS, WARNING, abandon, classifySample, dataDirectory, digest, expirePending, issue, legacyStop, neverStarted, probeDefaults,
   readState, recentComparable, record, schedule, segment, setTaskName, setTurn, validateConfig, validateNumbers, withState, workspaceName,
   interruptConfirmation, updateConfirmation, processAlive, BACKGROUND_STATE_LOCK, STATE_LOCK_TIMEOUT_MS,
 } from './state.mjs';
@@ -300,7 +300,12 @@ export async function handleHook(event, directory, now = Date.now(), draw = rand
         record(state, 'runtime_self_check_requested', now, { source: event.source });
       }
     }
+    // Inactive tasks also receive late tool completions during interrupts and compaction.
+    if (currentTurn && (hook === 'Interrupt' || hook === 'SessionEnd')) state.runtimePaused = true;
     if (currentTurn && hook === 'SessionEnd') state.runtimeEndedAt = now;
+    if (currentTurn && hook === 'PreCompact') state.compacting = true;
+    if (currentTurn && !state.enabled && hook === 'SessionStart' &&
+        ['compact', 'clear', 'resume', 'startup'].includes(event.source)) state.compacting = false;
     if (currentTurn && typeof event.transcript_path === 'string' && path.isAbsolute(event.transcript_path)) state.transcriptPath = event.transcript_path;
     if (state.forkSnapshot && !state.probeRun && (!state.enabled || state.taskHalt || (state.confirmation?.status !== 'active' && !state.pending))) {
       await removeSnapshot(directory, state.forkSnapshot); state.forkSnapshot = null;
@@ -511,27 +516,37 @@ export async function handleHook(event, directory, now = Date.now(), draw = rand
     // Old lifecycle events cannot reset the current runtime, but a persistent
     // halt or undelivered alert must remain visible even to a stale callback.
     if (!currentTurn && !['PreToolUse', 'PostToolUse'].includes(hook)) return deliver({});
-    // 核心改进：无论会话当前是否处于显式 enabled 状态，
-    // 只要执行了工具，必须如实累加工具调用计数 workTools 并初始化 nextTools。
-    // 彻底解决原版在第 205 行因 !state.enabled 提前 return 导致 workTools 永远为 0、永不采样的漏洞。
     if (hook === 'PostToolUse' && !ownCommand(event)) {
       if (isSubagent) return deliver({});
       if (event.tool_use_id && state.seenTools.includes(event.tool_use_id)) return deliver({});
       if (event.tool_use_id) state.seenTools = [...state.seenTools.slice(-255), event.tool_use_id];
-      state.workTools += 1;
       state.lastWorkHookAt = now;
-      if (state.nextTools === null) {
-        schedule(state, now, draw);
+      // A stopped task (including older dashboard stops) requires explicit start.
+      let autoActivate = false;
+      if (neverStarted(state) && !state.disabledByUser) {
+        let defaults;
+        try {
+          defaults = await probeDefaults(directory, env);
+        } catch {
+          state.workTools += 1;
+          return deliver({ systemMessage: 'ModelTrace Guard: Cannot verify probe defaults. Automatic probes disabled.' });
+        }
+        const { toolMin, toolMax } = defaults.config;
+        if (toolMin !== state.config.toolMin || toolMax !== state.config.toolMax) state.nextTools = null;
+        state.config = defaults.config;
+        autoActivate = defaults.autoActivate;
       }
-      // 默认仅运行轻量级 SQLite 遥测（0 Token/Prompt 开销）。
-      // 仅当显式设置 MODELTRACE_AUTO_ACTIVATE=true 时，才在工具调用达到阈值时自动激活后台 fork 探针；
-      // 用户亦可随时通过 `guard.mjs start` 或对智能体请求手动开启探针。
-      const allowAutoActivate = (process.env.MODELTRACE_AUTO_ACTIVATE === 'true' || process.env.MODELTRACE_AUTO_ACTIVATE === '1')
-        && process.env.MODELTRACE_SQLITE_ONLY !== 'true';
-      if (allowAutoActivate && !state.enabled && !state.disabledByUser && state.nextTools !== null && state.workTools >= state.nextTools) {
+      // Schedule before counting this completion so a fixed interval N fires on N.
+      if (state.nextTools === null) schedule(state, now, draw);
+      state.workTools += 1;
+      if (autoActivate && currentTurn && state.workTools >= state.nextTools && !state.taskHalt &&
+          !state.compacting && !state.runtimePaused && !state.runtimeEndedAt) {
+        try { state.disabledByUser = await legacyStop(directory, state); }
+        catch { return deliver({ systemMessage: 'ModelTrace Guard: cannot verify prior stop state. Automatic probes disabled.' }); }
+        if (state.disabledByUser) return deliver({});
         state.enabled = true;
-        state.enabledAt = now;
-        state.startedAt ||= now;
+        state.enabledAt = state.startedAt = now;
+        record(state, 'monitoring_started', now, { source: 'auto', config: { ...state.config } });
       }
     }
     // Notifications survive stop, compaction and plugin upgrades. Disabling new
@@ -541,7 +556,6 @@ export async function handleHook(event, directory, now = Date.now(), draw = rand
     const previousCheck = state.lastSampleAt || state.startedAt || state.createdAt;
     state.maxObservedGapSeconds = Math.max(state.maxObservedGapSeconds, (now - previousCheck) / 1000);
     if (hook === 'Interrupt' || hook === 'SessionEnd') {
-      state.runtimePaused = true;
       abandon(state, now, hook === 'Interrupt' ? 'user_interrupted' : 'session_ended');
       interruptConfirmation(state, now, hook === 'Interrupt' ? 'user_interrupted' : 'session_ended');
       record(state, hook === 'Interrupt' ? 'interrupted' : 'session_ended', now);
@@ -550,7 +564,6 @@ export async function handleHook(event, directory, now = Date.now(), draw = rand
     if (hook === 'PreCompact') {
       abandon(state, now, 'context_compaction');
       interruptConfirmation(state, now, 'context_compaction');
-      state.compacting = true;
       record(state, 'compaction_started', now);
       return {};
     }
@@ -863,15 +876,10 @@ export async function run(args, env = process.env, receipt = null) {
     }
     if (options.name !== undefined) setTaskName(state, options.name, now);
     state.workspaceName ||= workspaceName(process.cwd());
-    // Hooks may have created a disabled record before the plugin was updated.
-    // Its old default is not a user-selected interval. Actual prior monitoring
-    // keeps its saved configuration, including an explicit 8–16, 16–32 or 100 interval.
-    if (command === 'start' && !state.enabled && !state.enabledAt && !state.startedAt && !state.issued && !state.samples.length
-      && ((state.config.toolMin === 8 && state.config.toolMax === 16) || (state.config.toolMin === 16 && state.config.toolMax === 32) || (state.config.toolMin === 20 && state.config.toolMax === 60) || (state.config.toolMin === 60 && state.config.toolMax === 100) || (state.config.toolMin === 100 && state.config.toolMax === 100) || (state.config.toolMin === 150 && state.config.toolMax === 300))) {
-      state.config = { ...state.config, toolMin: DEFAULTS.toolMin, toolMax: DEFAULTS.toolMax };
-    }
-    const envPatch = command === 'start' && !state.startedAt ? getEnvConfig(env) : {};
-    state.config = validateConfig({ ...envPatch, ...patch }, state.config);
+    // Never-started hook records contain provisional defaults, not user overrides.
+    state.config = command === 'start' && neverStarted(state)
+      ? (await probeDefaults(directory, env, { manual: true, overrides: patch })).config
+      : validateConfig(patch, state.config);
     const newExpected = options.expected;
     let changedExpected = false;
     if (newExpected !== undefined) {

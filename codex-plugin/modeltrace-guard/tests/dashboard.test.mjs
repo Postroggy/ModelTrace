@@ -180,6 +180,7 @@ test('stopping through the dashboard retains evidence and cannot silently re-ena
   const prefix = `/api/sessions/${digest(session)}`;
   assert.equal((await s.call(prefix + '/stop', {})).status, 200);
   assert.equal((await readState(dir, session)).enabled, false);
+  assert.equal((await readState(dir, session)).disabledByUser, true);
   assert.equal((await readState(dir, session)).alerts.length, 1);
   assert.equal((await s.call(prefix + '/configure', { mode: 'tools' })).status, 409);
 });

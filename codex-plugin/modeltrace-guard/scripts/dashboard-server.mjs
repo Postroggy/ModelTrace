@@ -188,6 +188,7 @@ export async function createDashboard({ directory, token = randomBytes(32).toStr
           abandon(live, now, 'monitoring_stopped');
           interruptConfirmation(live, now, 'monitoring_stopped');
           live.enabled = false;
+          live.disabledByUser = true;
           record(live, 'monitoring_stopped', now, { source: 'dashboard' });
         }
         return dashboardSnapshot(live, directory);
