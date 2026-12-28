@@ -2,6 +2,39 @@
 
 ModelTrace 是一个本地运行的主动模型归因工具。它通过三条独立的长整数生成挑战提取多视角输出指纹，在统一候选库中自动判断模型家族和具体版本，并对未收录的库外模型自动拒绝归因。
 
+## ModelTrace Guard
+
+本 Fork 的 `feat/sqlite-guard` 分支提供 Codex 插件。新任务默认只读本机 SQLite 日志，不发送指纹 Prompt。需要深度检测时，在目标会话中说“为当前任务开启 ModelTrace 指纹探测”。探针会消耗推理额度。首次有效偏差会暂停任务，默认额外复测 2 次，全部不符才停工。指纹结果仅供参考。
+
+### 首次安装或从本地源码迁移
+
+需要 Node.js 18+ 和支持插件市场及异步 Hook 的 Codex。以下命令已在 macOS 的 Codex CLI 0.180.0 验证。若已有同名市场，先确认要将它切到这个 Fork。原开发仓库可以保留，未提交的改动不会进入插件。
+
+```sh
+codex plugin marketplace add imbajin/ModelTrace --ref feat/sqlite-guard
+codex plugin add modeltrace-guard@modeltrace
+```
+
+### 日常升级
+
+```sh
+codex plugin marketplace upgrade modeltrace
+codex plugin add modeltrace-guard@modeltrace
+```
+
+第一条刷新 Git 市场快照，第二条从快照安装插件。无需手动克隆、拉取或编译。若仍在使用上游或本地目录，请先执行上面的迁移命令。
+
+### 验证安装和信任
+
+1. 检查本机安装的资源（macOS / Linux 默认路径）。预期 `assetsVerified` 为 `true`。若缓存里有多个版本，请将 `*` 换成安装命令显示的版本。
+   ```sh
+   node ~/.codex/plugins/cache/modeltrace/modeltrace-guard/*/scripts/guard.mjs doctor
+   ```
+2. 在 Codex 交互界面输入 `/hooks`，查看 ModelTrace Guard。首次安装或显示已修改、未信任时，请审阅并信任需要的 Hook。已启用且仍受信任的项无须重复操作。资源校验通过不能证明 Hook 已获信任。
+3. 新开会话加载插件。更多用法见 [探测设置和命令](codex-plugin/modeltrace-guard/README.md#开启调整停止)。
+
+Codex 0.180.0 同时检查 Hook 声明与插件包内容。只改仓库根目录的文档不会改变插件包；改动插件内的脚本、指纹库或说明文件都可能触发重新审阅。建议把日常文档放在插件目录外。
+
 ## 运行
 
 ### Python 后端版

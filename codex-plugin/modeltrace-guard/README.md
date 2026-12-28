@@ -2,41 +2,13 @@
 
 作者：xqy2006。
 
-按工具调用次数，在后台使用原 Codex 任务的冻结历史快照创建临时 fork 进行指纹检查。正常结果静默保存，主任务无需等待探针，也不会收到探针数字数组；异常时提醒并进入复测。评分使用插件附带的 ModelTrace 指纹库。探针由 Codex 自身生成，使用其已配置的账户、模型与厂商，消耗对应推理额度，不需要另填 API Key。
+这个定制分支默认只读本机 SQLite 日志。新任务不会自动发送指纹 Prompt。按需开启深度检测后，后台探针使用当前 Codex 账户的推理额度。
 
-## 从 GitHub 安装
+## 安装与更新
 
-在终端运行：
+请按 [Fork 首页的安装与升级指南](https://github.com/imbajin/ModelTrace/blob/feat/sqlite-guard/README.md#modeltrace-guard) 操作。该指南包含 Git 插件市场命令、旧版迁移、缓存验证和 Hook 信任检查。
 
-```powershell
-codex plugin marketplace add xqy2006/ModelTrace
-codex plugin add modeltrace-guard@modeltrace
-```
-
-也可先下载源码，在 ModelTrace 仓库根运行：
-
-```powershell
-codex plugin marketplace add .
-codex plugin add modeltrace-guard@modeltrace
-```
-
-本地源码更新后，Codex 仍会运行 `~/.codex/plugins/cache/modeltrace/modeltrace-guard/` 下的缓存拷贝，需清理缓存并重新安装后再新开会话：
-
-```powershell
-codex plugin remove modeltrace-guard@modeltrace
-codex plugin add modeltrace-guard@modeltrace
-```
-
-市场入口为仓库根的 `.agents/plugins/marketplace.json`，插件位于 `codex-plugin/modeltrace-guard/`，清单为该目录下的 `.codex-plugin/plugin.json`。
-
-需要 Node.js 18+，以及支持原生快照 fork、临时任务、任务删除和异步 hooks 的 Codex App Server。可用 `node scripts/guard.mjs doctor --fork true` 检查兼容性。若系统有多个运行时，将 `MODELTRACE_CODEX_PATH` 设置为 Codex 桌面应用配套可执行文件的绝对路径。
-
-### 加载与信任
-
-1. 安装后打开一个新 Codex 任务加载插件。
-2. 在终端运行兼容的 `codex`，进入其交互输入框后输入 `/hooks`。这不是 PowerShell 命令。
-3. 找到 ModelTrace Guard，审阅并信任所需 hooks，包括同步 `PreToolUse` 工具拦截，以及异步 `SessionStart`、`UserPromptSubmit`、`PostToolUse`。插件更新后，如果 hook 定义发生变化，需要重新审阅。
-4. 在目标任务中请求开启。探针执行器会检查拦截 hook 是否已启用并受信任。
+首次安装或升级后，在 Codex 中输入 `/hooks` 查看 ModelTrace Guard。只有已启用且受信任的 Hook 才能提供防护。插件包内容变化时，即使 `hooks/hooks.json` 没变，也可能需要重新审阅。确认后新开会话。
 
 ## 开启、调整、停止
 
