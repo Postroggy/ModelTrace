@@ -135,7 +135,11 @@ export function updateConfirmation(state, sample, checkpoint, now) {
   if (checkpoint.confirmationId) {
     const batch = state.confirmation;
     if (!batch || batch.status !== 'active' || batch.id !== checkpoint.confirmationId) return;
-    if (batch.epoch !== sample.epoch || batch.expected !== sample.expected || batch.model !== sample.reportedModel || batch.language !== sample.language || batch.bankSha256 !== sample.bankSha256) {
+    if (batch.epoch !== sample.epoch || batch.expected !== sample.expected || batch.model !== sample.reportedModel
+      || batch.language !== sample.language || batch.bankSha256 !== sample.bankSha256
+      || (batch.scorerSha256 && batch.scorerSha256 !== sample.scorerSha256)
+      || (sample.requestedCount != null && batch.count !== sample.requestedCount)
+      || (checkpoint.count != null && checkpoint.count !== batch.count)) {
       interruptConfirmation(state, now, 'comparison_changed'); return;
     }
     if (batch.snapshotSha256 && sample.fork?.snapshot?.sha256 !== batch.snapshotSha256) {
@@ -143,6 +147,12 @@ export function updateConfirmation(state, sample, checkpoint, now) {
     }
     if (!sample.expected || !sample.prediction || !Number.isFinite(sample.expectedWeight) || ['missing_expected_model', 'unknown_expected_model'].includes(sample.outcome)) {
       interruptConfirmation(state, now, 'comparison_unavailable'); return;
+    }
+    if (sample.challenge === batch.id || batch.results.some((r) => r.challenge === sample.challenge)) return;
+    if (!sample.challenge || (checkpoint.id && checkpoint.id !== sample.challenge)
+      || (checkpoint.retryIndex != null && checkpoint.retryIndex !== batch.results.length + 1)
+      || (checkpoint.retryTarget != null && checkpoint.retryTarget !== batch.target)) {
+      interruptConfirmation(state, now, 'comparison_changed'); return;
     }
     batch.results.push({ challenge: sample.challenge, at: sample.at, prediction: sample.prediction, mismatch: isMismatch(sample) });
     record(state, 'confirmation_result', now, { confirmation: batch.id, retryIndex: batch.results.length, target: batch.target, mismatch: isMismatch(sample) });
@@ -162,6 +172,7 @@ export function updateConfirmation(state, sample, checkpoint, now) {
     id: sample.challenge, status: 'active', startedAt: now, epoch: sample.epoch,
     expected: sample.expected, model: sample.reportedModel, language: sample.language,
     count: checkpoint.count, bankSha256: sample.bankSha256, target: state.config.retryCount, results: [],
+    scorerSha256: sample.scorerSha256 || null,
     snapshotSha256: sample.fork?.snapshot?.sha256 || null,
   };
   record(state, 'confirmation_started', now, { confirmation: sample.challenge, target: state.config.retryCount, language: sample.language });

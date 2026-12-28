@@ -130,7 +130,7 @@ API Key 登录、自定义服务地址、代理和自定义 CA 配置继续使�
 
 插件已默认接入 v6 开集拒绝归因（`decision: "reject"`）：当未知/库外概率过高、近亲区分度不足或绝对概率未达阈值时，样本记为 `open_set_rejected` 并保留 `unknownProbability` 与 `rejectReasonZh`，不会触发模型不一致告警或任务停工。
 
-提供离线评估入口：`node scripts/evaluate-calibration.mjs <独立验证集.jsonl>`。验证集需标记 `split: holdout`、`mode: ephemeral_fork`、受控来源的真实模型、预期模型、候选、语言、快照 ID、样本 ID、bank hash 和复测序号；脚本按快照整组计算观察到的误报/停工率，不假定“三次误报概率等于单次概率的三次方”。不提供数据时会明确返回尚无独立验证记录，不自动采集、不拟合阈值或修改库。
+运行 `node scripts/evaluate-calibration.mjs <独立验证集.jsonl>` 做离线评估。验证集需标记 `split: holdout`、`mode: ephemeral_fork`、受控来源的真实模型、预期模型、候选、语言、快照 ID、样本 ID、库哈希、复测目标和序号。每个快照的一次初检计为一次机会，初检匹配且无需复测的快照也计入分母。`mismatchRate` 统计初检偏离率，`allRetriesMismatchRate` 统计所有已完成检查中全程偏离的比例，`conditionalMismatchRate` 只以已完成复测的异常组为分母。`allMismatchBounds` 给出未完成复测导致的上下界。这些统计反映候选排序，不能直接解释为停工率。脚本不采集新数据，不拟合阈值，不启用校准。
 
 ## 源码构建与测试
 

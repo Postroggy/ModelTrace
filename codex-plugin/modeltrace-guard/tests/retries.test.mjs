@@ -290,3 +290,18 @@ test('retired time/cap migration preserves history and counters and only runs on
   assert.equal(migrated.issued, 2); assert.deepEqual(migrated.samples, state.samples);
   assert.equal(migrated.events.filter((e) => e.type === 'configuration_migrated').length, 1);
 });
+
+test('duplicate retries never count twice and comparison drift interrupts a blocking batch', () => {
+  for (const change of [{ scorerSha256: 'new' }, { requestedCount: 299 }]) {
+    const { state, initial } = comparisonFixture(2);
+    state.confirmation.scorerSha256 = 'old';
+    const retry = { ...initial, challenge: 'retry', scorerSha256: 'old', requestedCount: 300 };
+    const checkpoint = { confirmationId: initial.challenge, retryIndex: 1, retryTarget: 2 };
+    updateConfirmation(state, retry, checkpoint, 1010);
+    updateConfirmation(state, retry, checkpoint, 1020);
+    assert.equal(state.confirmation.results.length, 1);
+    updateConfirmation(state, { ...retry, challenge: 'next', ...change }, { ...checkpoint, retryIndex: 2 }, 1030);
+    assert.equal(state.confirmation.reason, 'comparison_changed');
+    assert.equal(state.taskHalt, null);
+  }
+});

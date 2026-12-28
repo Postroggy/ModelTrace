@@ -691,7 +691,7 @@ export async function run(args, env = process.env, receipt = null) {
     name: 'start --name <task title> or label --name <display name>; metadata only, does not rename the Codex task or change sampling',
     session: 'Defaults to CODEX_THREAD_ID; otherwise pass --session from a trusted hook. Never invent a task id.',
     frequency: '--tool-min N --tool-max N; equal min/max = fixed interval; tools only',
-    retries: '--retry-count N (1..100, default 3): consecutive follow-ups after an initial mismatch; all N mismatches request task halt',
+    retries: '--retry-count N (1..100, default 2): consecutive follow-ups after an initial mismatch; all N mismatches request task halt',
     resume: 'resume --halt <halt id> only after the user explicitly asks to resume task work',
     probeLimits: 'No per-turn or task-total probe limits; sampling remains subject to tool intervals, one live checkpoint and explicit stop/halt',
     languages: LANGUAGES, languageOption: '--languages zh,en,ja,ko,fr,de,es,pt,ru,ar (random per checkpoint; one code = fixed)',
