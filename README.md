@@ -4,36 +4,51 @@ ModelTrace 是一个本地运行的主动模型归因工具。它通过三条独
 
 ## ModelTrace Guard
 
-本 Fork 的 `feat/sqlite-guard` 分支提供 Codex 插件。新任务默认只读本机 SQLite 日志，不发送指纹 Prompt。需要深度检测时，在目标会话中说“为当前任务开启 ModelTrace 指纹探测”。探针会消耗推理额度。首次有效偏差会暂停任务，默认额外复测 2 次，全部不符才停工。指纹结果仅供参考。
+本 Fork 的默认分支 `sqlite-guard` 提供 Codex 插件。新任务默认只读本机 SQLite 日志，不发送指纹 Prompt。需要深度检测时，在目标会话中说“为当前任务开启 ModelTrace 指纹探测”。探针会消耗推理额度。首次有效偏差会暂停任务，默认额外复测 2 次，全部不符才停工。指纹结果仅供参考。
 
-### 首次安装或从本地源码迁移
+### 首次安装或迁移
 
-需要 Node.js 18+ 和支持插件市场及异步 Hook 的 Codex。以下命令已在 macOS 的 Codex CLI 0.180.0 验证。若已有同名市场，先确认要将它切到这个 Fork。原开发仓库可以保留，未提交的改动不会进入插件。
+需要 Node.js 18+ 和支持插件市场及异步 Hook 的 Codex。以下流程在 macOS、Codex CLI 0.180.0 上验证。先运行 `codex plugin marketplace list --json` 查看 `modeltrace` 的来源，再决定执行哪一步。
+
+- **新装或从本地目录迁移**：执行下方两条安装命令。原开发仓库保留，未推送的本地改动不会进入插件。
+- **已使用这个 Fork 的默认分支**：直接看「日常升级」。Git 地址应为 `https://github.com/imbajin/ModelTrace.git`，且 `~/.codex/config.toml` 的 `[marketplaces.modeltrace]` 下没有固定的 `ref`。
+- **之前固定了旧分支或使用其他 Git 源**：确认要切换后，先执行 `codex plugin marketplace remove modeltrace` 移除旧市场，再执行下方两条命令。保留插件和开发仓库，不用卸载插件。如果曾自定义市场更新策略，请记录并在迁移后核对。
 
 ```sh
-codex plugin marketplace add imbajin/ModelTrace --ref feat/sqlite-guard
+codex plugin marketplace add imbajin/ModelTrace
 codex plugin add modeltrace-guard@modeltrace
 ```
 
 ### 日常升级
 
+> [!IMPORTANT]
+> **升级改动了 Hook 代码，就需要重新信任。** 未受信任的 Hook 不会执行。请在 Codex 输入 `/hooks`，审阅 ModelTrace Guard，信任后新开会话，复制下方验收提示词实测。
+
+确认市场来源和分支设置与上面一致后执行。成功后终端会提醒你检查信任状态。
+
 ```sh
-codex plugin marketplace upgrade modeltrace
-codex plugin add modeltrace-guard@modeltrace
+codex plugin marketplace upgrade modeltrace && echo '请在 Codex 的 /hooks 中检查 ModelTrace Guard，再新开会话。'
 ```
 
-第一条刷新 Git 市场快照，第二条从快照安装插件。无需手动克隆、拉取或编译。若仍在使用上游或本地目录，请先执行上面的迁移命令。
+本次实测中，升级市场同步刷新了已安装的插件。若下载超时，请重试。若升级成功后插件仍未安装或缓存未更新，再执行 `codex plugin add modeltrace-guard@modeltrace`。
 
 ### 验证安装和信任
 
-1. 检查本机安装的资源（macOS / Linux 默认路径）。预期 `assetsVerified` 为 `true`。若缓存里有多个版本，请将 `*` 换成安装命令显示的版本。
-   ```sh
-   node ~/.codex/plugins/cache/modeltrace/modeltrace-guard/*/scripts/guard.mjs doctor
-   ```
-2. 在 Codex 交互界面输入 `/hooks`，查看 ModelTrace Guard。首次安装或显示已修改、未信任时，请审阅并信任需要的 Hook。已启用且仍受信任的项无须重复操作。资源校验通过不能证明 Hook 已获信任。
-3. 新开会话加载插件。更多用法见 [探测设置和命令](codex-plugin/modeltrace-guard/README.md#开启调整停止)。
+1. **检查资源**。进入安装输出的 `Installed plugin root` 目录，运行 `node scripts/guard.mjs doctor`。默认缓存位于 `~/.codex/plugins/cache/modeltrace/modeltrace-guard/<版本号>/`。如有多个版本，请核对当前加载路径，避免使用通配符。预期 `assetsVerified` 为 `true`，0.1.8 包含 23 个模型。
+2. **检查防护**。在 Codex 交互界面输入 `/hooks`，找到 ModelTrace Guard。首次安装或显示已修改、未信任时，请审阅并信任需要的 Hook。未受信任的 Hook 不会执行，资源校验通过也不代表防护已生效。已启用且仍受信任的项无须重复操作。
+3. **新开会话**。更多用法见 [探测设置和命令](codex-plugin/modeltrace-guard/README.md#开启调整停止)。
 
-Codex 0.180.0 同时检查 Hook 声明与插件包内容。只改仓库根目录的文档不会改变插件包；改动插件内的脚本、指纹库或说明文件都可能触发重新审阅。建议把日常文档放在插件目录外。
+Codex 0.180.0 同时检查 [Hook 声明](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/hooks/src/engine/discovery.rs#L917-L962) 和 [插件包内容](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/hooks/src/engine/plugin_fingerprint.rs)。只改仓库根目录的文档不会改变插件包。改动插件内的脚本、指纹库或说明文件都可能触发重新审阅。
+
+### 信任后验收（复制到新会话）
+
+```text
+我已在 /hooks 审阅并信任 ModelTrace Guard。请在这个新会话实测防护是否生效，不要开启指纹探针或修改配置。
+1. 用 Codex App Server 的 hooks/list 检查本插件的 8 个 Hook 是否已启用且受信任，确认实际加载路径。
+2. 在该插件目录单独运行 node scripts/guard.mjs status，记录 observedWorkTools 和 lastWorkHookAt。然后单独执行一次 pwd，等待异步 Hook 完成，再次读取 status。确认工具计数增加、时间戳更新。不要手工调用 hook 模拟结果。
+3. 用 node scripts/guard.mjs check-sqlite 检查当前会话的遥测。若没有对应记录、检查失败或 Hook 未触发，请明确标为未验证并给出原因。只汇报检查结果，不粘贴日志原文。
+分别报告信任、实际触发、SQLite 检查三项结果。默认 enabled=false 只表示指纹探针关闭。
+```
 
 ## 运行
 

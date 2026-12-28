@@ -6,9 +6,11 @@
 
 ## 安装与更新
 
-请按 [Fork 首页的安装与升级指南](https://github.com/imbajin/ModelTrace/blob/feat/sqlite-guard/README.md#modeltrace-guard) 操作。该指南包含 Git 插件市场命令、旧版迁移、缓存验证和 Hook 信任检查。
+请按 [Fork 首页的安装与升级指南](https://github.com/imbajin/ModelTrace#modeltrace-guard) 操作。该指南包含 Git 插件市场命令、旧版迁移、缓存验证和 Hook 信任检查。
 
 首次安装或升级后，在 Codex 中输入 `/hooks` 查看 ModelTrace Guard。只有已启用且受信任的 Hook 才能提供防护。插件包内容变化时，即使 `hooks/hooks.json` 没变，也可能需要重新审阅。确认后新开会话。
+
+同步 `PreToolUse` 负责工具拦截，异步 `SessionStart`、`UserPromptSubmit` 和 `PostToolUse` 负责后台探测。未受信任的 Hook 不会执行。若系统安装了多个 Codex，可将 `MODELTRACE_CODEX_PATH` 设为桌面应用配套的 Codex 可执行文件绝对路径。
 
 ## 开启、调整、停止
 
