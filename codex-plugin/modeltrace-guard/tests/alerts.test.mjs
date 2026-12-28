@@ -31,7 +31,12 @@ test('known-label mismatches alert at weak and strong levels; unknown labels nev
   assert.equal(s.alerts.length, 2);
 });
 
-test('userNotice adds close-model caveat only for gpt-6.1-sol vs gpt-6-astra', () => {
+test('userNotice warns only for known close model pairs', () => {
+  const astra = { at: 1000, expected: 'gpt-6.2-astra', prediction: 'gpt-6.3-astra' };
+  assert.match(userNotice(astra), /指纹可能混淆/);
+  assert.match(userNotice({ ...astra, level: 'confirmed_mismatch', expected: astra.prediction,
+    predictions: ['gpt-6-luna', astra.expected], retryCount: 2 }), /指纹可能混淆/);
+  assert.doesNotMatch(userNotice({ ...astra, prediction: 'gpt-6-astra' }), /指纹可能混淆/);
   const closeAlert = { at: 1000, level: 'difference_signal', expected: 'gpt-6.1-sol', prediction: 'gpt-6-astra' };
   assert.match(userNotice(closeAlert), /gpt-6\.1-sol 与 gpt-6-astra 输出分布非常接近/);
   const haltClose = { at: 1000, level: 'confirmed_mismatch', retryCount: 2, expected: 'gpt-6-astra', prediction: 'gpt-6.1-sol', predictions: ['gpt-6.1-sol', 'gpt-6.1-sol'] };

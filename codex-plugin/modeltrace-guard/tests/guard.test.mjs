@@ -517,3 +517,18 @@ test('hook launcher reports malformed input without preventing actual work', asy
   assert.equal(result.status, 0);
   assert.ok(JSON.parse(result.stdout).systemMessage.includes('coverage is incomplete'));
 });
+
+test('new tasks do not issue fingerprint prompts at the tool threshold by default', async (t) => {
+  const original = process.env.MODELTRACE_AUTO_ACTIVATE;
+  delete process.env.MODELTRACE_AUTO_ACTIVATE;
+  t.after(() => { if (original !== undefined) process.env.MODELTRACE_AUTO_ACTIVATE = original; });
+  const dir = await fixture(t);
+  await handleHook(event('SessionStart'), dir, 1000, minimum);
+  await withState(dir, session, (state) => { state.nextTools = 1; });
+  await handleHook(event('PostToolUse', { tool_name: 'Bash', tool_use_id: 'a' }), dir, 1001, minimum);
+  const state = await readState(dir, session);
+  assert.equal(state.workTools, 1);
+  assert.equal(state.enabled, false);
+  assert.equal(state.pending, null);
+  assert.equal(state.issued, 0);
+});

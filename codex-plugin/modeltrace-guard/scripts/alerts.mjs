@@ -79,9 +79,13 @@ export function queueTelemetryAlert(state, telemetry, now = Date.now(), { consec
   return alert;
 }
 
+const ASTRA_PAIR = new Set(['gpt-6.2-astra', 'gpt-6.3-astra']);
 const CLOSE_MODEL_PAIR = new Set(['gpt-6.1-sol', 'gpt-6-astra']);
 function closeModelCaveat(expected, predictions) {
   const list = (Array.isArray(predictions) ? predictions : [predictions]).filter(Boolean);
+  if (ASTRA_PAIR.has(expected) && list.some((p) => p !== expected && ASTRA_PAIR.has(p))) {
+    return ' 注：gpt-6.2-astra 与 gpt-6.3-astra 的指纹可能混淆，请核对推理强度并结合 SQLite 遥测判断。';
+  }
   if (!CLOSE_MODEL_PAIR.has(expected)) return '';
   if (!list.some((p) => p !== expected && CLOSE_MODEL_PAIR.has(p))) return '';
   return ' 注：上游提示 gpt-6.1-sol 与 gpt-6-astra 输出分布非常接近，两者分辨结果可能不准确，请结合 SQLite 遥测综合判断。';

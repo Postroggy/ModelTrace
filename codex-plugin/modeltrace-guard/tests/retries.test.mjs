@@ -52,7 +52,7 @@ async function submitPending(dir) {
   return command(dir, 'submit', '--challenge', s.pending.id, '--numbers', numbers);
 }
 
-test('default three extra retries follow immediate notification and end in a persistent halt', async (t) => {
+test('three configured extra retries follow immediate notification and end in a persistent halt', async (t) => {
   const { dir, initial } = await startMismatch(t, ['--retry-count', '3']);
   assert.equal(initial.confirmation.target, 3);
   assert.match(initial.notificationContext, /NOTIFY THE USER NOW/);
@@ -304,4 +304,18 @@ test('duplicate retries never count twice and comparison drift interrupts a bloc
     assert.equal(state.confirmation.reason, 'comparison_changed');
     assert.equal(state.taskHalt, null);
   }
+});
+
+test('a mismatched checkpoint interrupts confirmation and an open-set rejection cannot halt', () => {
+  for (const change of [{ id: 'wrong' }, { retryIndex: 2 }, { retryTarget: 2 }]) {
+    const { state, initial } = comparisonFixture(1);
+    updateConfirmation(state, { ...initial, challenge: 'retry' }, { confirmationId: initial.challenge, ...change }, 1001);
+    assert.equal(state.confirmation.reason, 'comparison_changed');
+    assert.equal(state.taskHalt, null);
+  }
+  const { state, initial } = comparisonFixture(1);
+  updateConfirmation(state, { ...initial, challenge: 'retry', outcome: 'open_set_rejected' },
+    { confirmationId: initial.challenge }, 1001);
+  assert.equal(state.confirmation.allMismatch, false);
+  assert.equal(state.taskHalt, null);
 });
