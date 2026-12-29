@@ -38,7 +38,7 @@ export function extractHeadersJson(text) {
 
 export function parseLogBody(body) {
   if (typeof body !== 'string') return {};
-  const rawModel = body.match(/\bmodel=(?:"([^"]+)"|'([^']+)'|([^\s,}]+))/);
+  const rawModel = body.match(/\bmodel=(?:"([^"]+)"|'([^']+)'|([^\s,}]+(?:\s+[^\s,}]+)*?))(?=\s+[^\s,}]+=|[,}]|$)/);
   const model = (rawModel?.[1] || rawModel?.[2] || rawModel?.[3] || '').replace(/^["']|["']$/g, '') || null;
 
   const rawTurnId = body.match(/\bturn(?:_|\.)id=(?:"([^"]+)"|'([^']+)'|([^\s,}]+))/);

@@ -93,6 +93,25 @@ test('parseLogBody strips quotes from model, turn.id and thread.id to prevent fa
   assert.equal(analysis.degraded, false);
 });
 
+test('parseLogBody parses model names with and without spaces', () => {
+  const cases = [
+    { body: 'turn{thread.id=sess-1 model=gpt-6.1-sol preview codex.turn.reasoning_effort=high}:session_task.run', model: 'gpt-6.1-sol preview' },
+    { body: 'turn{thread.id=sess-1 model=gpt-6.1-sol preview cwd=/tmp}:metrics', model: 'gpt-6.1-sol preview' },
+    { body: 'model_client.stream_responses_api{model=gpt-6.1-sol preview wire_api=responses transport="responses_http"}:', model: 'gpt-6.1-sol preview' },
+    { body: 'turn{model=gpt-6.1-sol preview}: Request completed status=200', model: 'gpt-6.1-sol preview' },
+    { body: 'model=gpt-6.1-sol preview', model: 'gpt-6.1-sol preview' },
+    { body: 'turn{model=gpt-6.1-sol  preview   beta codex.turn.reasoning_effort=high}:done', model: 'gpt-6.1-sol  preview   beta' },
+    { body: 'turn{thread.id=sess-1 model=gpt-6.3-astra codex.turn.reasoning_effort=high}:session_task.run', model: 'gpt-6.3-astra' },
+    { body: 'turn{model=gpt-6-luna wire_api=responses transport="responses_http"}: Request completed status=200', model: 'gpt-6-luna' },
+    { body: 'turn{model="gpt-6-luna"}: Unknown model gpt-6-luna is used.', model: 'gpt-6-luna' },
+  ];
+  for (const { body, model } of cases) {
+    assert.equal(parseLogBody(body).model, model, body);
+    const analysis = analyzeRecord({ feedback_log_body: body }, { expectedModel: model });
+    assert.equal(analysis.degraded, false);
+  }
+});
+
 test('parseLogBody falls back to regex when JSON is incomplete or malformed', () => {
   const malformed = 'turn{model=gpt-5.4}: Request completed headers={"x-codex-safety-buffering-enabled": "true", "x-codex-safety-buffering-faster-model": "gpt-5.6-luna", "x-codex-primary-used-percent": "42" (incomplete string';
   const parsed = parseLogBody(malformed);
