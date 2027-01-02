@@ -1,3 +1,4 @@
+import './isolated-logs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, open, readFile, rm, unlink, writeFile } from 'node:fs/promises';

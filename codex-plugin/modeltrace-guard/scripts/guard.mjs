@@ -352,13 +352,8 @@ export async function handleHook(event, directory, now = Date.now(), draw = rand
           });
           if (!telemetryBatch.checked) {
             const errDetail = telemetryBatch.error || telemetryBatch.reason || 'unknown_error';
-            const missingDefaultDb = telemetryBatch.reason === 'database_not_found' && !env.CODEX_LOGS_DB;
-            if (missingDefaultDb) {
-              state.lastTelemetryGap = null;
-            } else {
-              record(state, 'telemetry_coverage_gap', now, { error: errDetail });
-              state.lastTelemetryGap = { at: now, error: errDetail };
-            }
+            record(state, 'telemetry_coverage_gap', now, { error: errDetail });
+            state.lastTelemetryGap = { at: now, error: errDetail };
           } else {
             state.lastTelemetryGap = null;
           for (const res of telemetryBatch.results) {

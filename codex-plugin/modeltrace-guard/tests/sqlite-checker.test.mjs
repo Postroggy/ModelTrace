@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -1038,40 +1038,48 @@ test('queryLatestRecord with empty session ID returns null when allowGlobalFallb
   assert.equal(resFallback.id, 1);
 });
 
-test('missing default SQLite database is not treated as a telemetry coverage gap unless halted on telemetry', async (t) => {
-  const dir = await tempDir(t);
-  const dataDir = path.join(dir, 'guard-data');
-  const sessionId = 'missing-default-db-session';
-  const isolatedHome = path.join(dir, 'home');
-  const env = { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome };
+test('missing default and explicit databases preserve gaps and block an expired halt canary', async (t) => {
+  const home = await tempDir(t);
+  const session = 'missing-db-canary';
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_THREAD_ID: session };
   delete env.CODEX_LOGS_DB;
+  delete env.MODELTRACE_PROBE_PROCESS;
+  const defaultDb = path.join(home, '.codex', 'logs_2.sqlite');
+  const resolved = execFileSync(process.execPath, ['--input-type=module', '-e',
+    "import { getDefaultDbPath } from './scripts/sqlite-checker.mjs'; process.stdout.write(getDefaultDbPath());"],
+    { cwd: ROOT, env, encoding: 'utf8' });
+  assert.equal(resolved, defaultDb);
 
-  const start = await handleHook({
-    session_id: sessionId,
-    hook_event_name: 'SessionStart',
-    model: 'gpt-6-astra',
-  }, dataDir, 1000, undefined, { env });
-  assert.ok(!start.systemMessage?.includes('database_not_found'));
+  for (const explicit of [false, true]) {
+    const dataDir = path.join(home, explicit ? 'explicit' : 'default');
+    const db = explicit ? path.join(home, 'override.sqlite') : defaultDb;
+    if (explicit) env.CODEX_LOGS_DB = db;
+    const preTool = () => JSON.parse(execFileSync(process.execPath,
+      [path.join(ROOT, 'scripts', 'guard.mjs'), 'hook', '--data-dir', dataDir], {
+        env, encoding: 'utf8',
+        input: JSON.stringify({ session_id: session, hook_event_name: 'PreToolUse', tool_name: 'Bash' }),
+      }) || '{}');
 
-  const preTool = await handleHook({
-    session_id: sessionId,
-    hook_event_name: 'PreToolUse',
-    tool_name: 'Bash',
-    tool_input: { command: 'echo ok' },
-  }, dataDir, 1100, undefined, { env });
-  assert.deepEqual(preTool, {});
-  assert.equal((await readState(dataDir, sessionId)).lastTelemetryGap, null);
+    const normal = preTool();
+    assert.match(normal.systemMessage, /database_not_found/);
+    assert.equal(normal.hookSpecificOutput?.permissionDecision, undefined);
+    await withState(dataDir, session, state => {
+      state.lastTelemetryGap = { at: 1, error: 'previous failure' };
+      state.taskHalt = { id: 'halt', source: 'telemetry', attempt: 1, goalPaused: true,
+        pausedUntil: 1, canaryActive: false, exhausted: false };
+    });
+    assert.equal(preTool().hookSpecificOutput?.permissionDecision, 'deny');
+    const blocked = await readState(dataDir, session);
+    assert.equal(blocked.taskHalt.canaryActive, false);
+    assert.equal(blocked.lastTelemetryGap.error, 'database_not_found');
+    assert.ok(blocked.lastTelemetryGap.at > 1);
 
-  await withState(dataDir, sessionId, (s) => { s.lastTelemetryGap = { at: 1200, error: 'database_not_found' }; });
-  const explicitMissingEnv = { ...env, CODEX_LOGS_DB: path.join(isolatedHome, 'missing.sqlite') };
-  await handleHook({
-    session_id: sessionId,
-    hook_event_name: 'PostToolUse',
-    tool_name: 'Bash',
-    tool_input: { command: 'echo ok' },
-  }, dataDir, 1300, undefined, { env: explicitMissingEnv });
-  const explicitState = await readState(dataDir, sessionId);
-  assert.equal(explicitState.lastTelemetryGap?.error, 'database_not_found');
+    await mkdir(path.dirname(db), { recursive: true });
+    initTestDb(db);
+    assert.equal(preTool().hookSpecificOutput?.permissionDecision, undefined);
+    const recovered = await readState(dataDir, session);
+    assert.equal(recovered.lastTelemetryGap, null);
+    assert.equal(recovered.taskHalt.canaryActive, true);
+    assert.equal(preTool().hookSpecificOutput?.permissionDecision, 'deny');
+  }
 });
-
-
